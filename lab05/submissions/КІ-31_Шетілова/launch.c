@@ -68,17 +68,29 @@ static void child_fail(int wfd, int stage, int err)
  * wfd — кінець каналу звіту для запису (з O_CLOEXEC). */
 static void child_setup_and_exec(const struct opts *o, int wfd)
 {
-    /* TODO 2a, у такому порядку:
-     *   1) -C: chdir; помилка → child_fail(wfd, ST_CHDIR, errno);
-     *   2) -u: unsetenv для кожного імені, потім -e: putenv для кожної пари;
-     *   3) -o: open(ФАЙЛ, O_WRONLY | O_CREAT | O_TRUNC | ..., 0644) і dup2 на 1;
-     *      у режимі -d ще й stdin ← /dev/null, stdout і stderr ← ФАЙЛ або
-     *      /dev/null; будь-яка помилка → child_fail(wfd, ST_OPEN, errno);
-     *   4) execvp; якщо повернувся → child_fail(wfd, ST_EXEC, errno).
-     * Після fork у дитині — лише async-signal-safe виклики (man 7 signal-safety):
-     * жодного printf, жодного exit. Чому? */
-    (void)o;
-    child_fail(wfd, ST_EXEC, ENOSYS);
+    if (o->dir && chdir(o->dir) == -1)
+        child_fail(wfd, ST_CHDIR, errno);
+
+    for (int i = 0; i < o->nunset; i++)
+        unsetenv(o->unset[i]);
+    for (int i = 0; i < o->nset; i++)
+        putenv(o->set[i]);
+
+    if (o->daemon) {
+        int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (in == -1 || dup2(in, 0) == -1)
+            child_fail(wfd, ST_OPEN, errno);
+    }
+    if (o->out || o->daemon) {
+        int out = o->out
+            ? open(o->out, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)
+            : open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (out == -1 || dup2(out, 1) == -1 || (o->daemon && dup2(out, 2) == -1))
+            child_fail(wfd, ST_OPEN, errno);
+    }
+
+    execvp(o->argv[0], o->argv);
+    child_fail(wfd, ST_EXEC, errno);
 }
 
 static const char *stage_name(const struct opts *o, int stage)
@@ -111,32 +123,127 @@ static pid_t wait_child(pid_t pid, int *status)
     return w;
 }
 
+static int exec_code(int stage, int err)
+{
+    return stage == ST_EXEC ? (err == ENOENT ? 127 : 126) : 1;
+}
+
 static int run_foreground(const struct opts *o)
 {
-    /* TODO 2b:
-     *   1) канал звіту: pipe2(..., O_CLOEXEC) — чому саме з цим прапорцем?
-     *   2) fflush(NULL), fork; у дитині закрити кінець для читання і викликати
-     *      child_setup_and_exec;
-     *   3) у батька закрити кінець для запису, logmsg("start pid=%d cmd=%s\n", ...),
-     *      read_report: 1 → дитина повідомила про помилку, 0 → exec вдався;
-     *   4) wait_child; розібрати статус макросами WIFEXITED / WEXITSTATUS /
-     *      WIFSIGNALED / WTERMSIG і повернути код за специфікацією;
-     *      у журнал — "exit pid=%d code=%d\n" або "signal pid=%d sig=%d\n". */
-    (void)o;
-    fprintf(stderr, "launch: not implemented\n");
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC) == -1) {
+        fprintf(stderr, "launch: pipe: %s\n", strerror(errno));
+        return 1;
+    }
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid == -1) {
+        fprintf(stderr, "launch: fork: %s\n", strerror(errno));
+        return 1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        child_setup_and_exec(o, pfd[1]);
+    }
+    close(pfd[1]);
+    logmsg("start pid=%d cmd=%s\n", (int)pid, o->argv[0]);
+
+    struct report r;
+    int rr = read_report(pfd[0], &r);
+    int rerr = errno;
+    close(pfd[0]);
+
+    int status;
+    if (wait_child(pid, &status) == -1) {
+        fprintf(stderr, "launch: waitpid: %s\n", strerror(errno));
+        return 1;
+    }
+    if (rr == -1) {
+        fprintf(stderr, "launch: read: %s\n", strerror(rerr));
+        return 1;
+    }
+    if (rr == 1) {
+        logmsg("fail pid=%d cmd=%s error=%s\n", (int)pid, o->argv[0], strerror(r.value));
+        fprintf(stderr, "launch: %s: %s\n", stage_name(o, r.stage), strerror(r.value));
+        return exec_code(r.stage, r.value);
+    }
+    if (WIFEXITED(status)) {
+        int code = WEXITSTATUS(status);
+        logmsg("exit pid=%d code=%d\n", (int)pid, code);
+        return code;
+    }
+    if (WIFSIGNALED(status)) {
+        int sig = WTERMSIG(status);
+        logmsg("signal pid=%d sig=%d\n", (int)pid, sig);
+        fprintf(stderr, "launch: %s: killed by signal %d (%s)\n",
+                o->argv[0], sig, strsignal(sig));
+        return 128 + sig;
+    }
     return 1;
 }
 
 static int run_daemon(const struct opts *o)
 {
-    /* TODO 3: подвійний fork, setsid, umask(022), chdir("/") (якщо немає -C),
-     * PID онука — першим повідомленням ST_PID у канал звіту, потім
-     * child_setup_and_exec. Батько: дочекатися проміжного процесу, прочитати
-     * PID демона, потім дочекатися EOF або помилки; у разі успіху — PID-файл
-     * і "daemon pid=%d cmd=%s\n" у журнал. Покроково — у частині 3 роботи. */
-    (void)o;
-    fprintf(stderr, "launch: -d not implemented\n");
-    return 1;
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC) == -1) {
+        fprintf(stderr, "launch: pipe: %s\n", strerror(errno));
+        return 1;
+    }
+    fflush(NULL);
+    pid_t mid = fork();
+    if (mid == -1) {
+        fprintf(stderr, "launch: fork: %s\n", strerror(errno));
+        return 1;
+    }
+    if (mid == 0) {                         /* проміжний процес */
+        close(pfd[0]);
+        if (setsid() == -1) _exit(1);
+        pid_t d = fork();
+        if (d == -1) _exit(1);
+        if (d > 0) _exit(0);                /* проміжний виходить, онук — демон */
+        struct report pr = { ST_PID, (int)getpid() };
+        if (write(pfd[1], &pr, sizeof pr) != (ssize_t)sizeof pr) _exit(1);
+        umask(022);
+        if (!o->dir && chdir("/") == -1)
+            child_fail(pfd[1], ST_CHDIR, errno);
+        child_setup_and_exec(o, pfd[1]);
+    }
+    close(pfd[1]);
+
+    int st;
+    wait_child(mid, &st);                   /* інакше проміжний лишиться зомбі */
+
+    struct report r;
+    int rr = read_report(pfd[0], &r);
+    if (rr != 1 || r.stage != ST_PID) {
+        close(pfd[0]);
+        fprintf(stderr, "launch: daemon: failed to start\n");
+        return 1;
+    }
+    pid_t dpid = r.value;
+
+    rr = read_report(pfd[0], &r);
+    int rerr = errno;
+    close(pfd[0]);
+    if (rr == -1) {
+        fprintf(stderr, "launch: read: %s\n", strerror(rerr));
+        return 1;
+    }
+    if (rr == 1) {
+        logmsg("fail pid=%d cmd=%s error=%s\n", (int)dpid, o->argv[0], strerror(r.value));
+        fprintf(stderr, "launch: %s: %s\n", stage_name(o, r.stage), strerror(r.value));
+        return exec_code(r.stage, r.value);
+    }
+
+    if (o->pidfile) {
+        FILE *f = fopen(o->pidfile, "we");
+        if (!f || fprintf(f, "%d\n", (int)dpid) < 0 || fclose(f) == EOF) {
+            fprintf(stderr, "launch: %s: %s\n", o->pidfile, strerror(errno));
+            return 1;
+        }
+    }
+    logmsg("daemon pid=%d cmd=%s\n", (int)dpid, o->argv[0]);
+    return 0;
 }
 
 int main(int argc, char *argv[])
@@ -165,7 +272,7 @@ int main(int argc, char *argv[])
     o.argv = argv + optind;
 
     if (o.log) {
-        logfd = open(o.log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        logfd = open(o.log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (logfd == -1) {
             fprintf(stderr, "launch: %s: %s\n", o.log, strerror(errno));
             return 1;
