@@ -14,6 +14,7 @@
  */
 #define _POSIX_C_SOURCE 200809L   /* strdup */
 #include <ctype.h>
+#include <limits.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,16 +55,17 @@ static long long factor(int depth)
     if (*p == '-') {
         p++;
         long long v = factor(depth + 1);
-        /* TODO 5: -v переповнюється для одного значення v. Якого? */
-        return -v;
+        long long nv;
+        if (__builtin_sub_overflow(0LL, v, &nv)) fail("overflow");
+        return nv;
     }
     if (!isdigit((unsigned char)*p)) fail("syntax error");
     long long v = 0;
     while (isdigit((unsigned char)*p)) {
-        /* TODO 5: v * 10 + цифра може не вміститися в long long.
-         * Перевірка — через __builtin_mul_overflow / __builtin_add_overflow,
-         * повідомлення — fail("overflow"). */
-        v = v * 10 + (*p - '0');
+        long long t;
+        if (__builtin_mul_overflow(v, 10LL, &t) ||
+            __builtin_add_overflow(t, (long long)(*p - '0'), &v))
+            fail("overflow");
         p++;
     }
     return v;
@@ -79,10 +81,13 @@ static long long term(int depth)
         p++;
         long long r = factor(depth);
         if (op == '*') {
-            v *= r;                 /* TODO 5: переповнення */
+            long long t;
+            if (__builtin_mul_overflow(v, r, &t)) fail("overflow");
+            v = t;
         } else {
             if (r == 0) fail("division by zero");
-            v /= r;                 /* TODO 5: є одна пара, для якої і це переповнення */
+            if (v == LLONG_MIN && r == -1) fail("overflow");
+            v /= r;
         }
     }
 }
@@ -96,26 +101,31 @@ static long long expr(int depth)
         if (op != '+' && op != '-') return v;
         p++;
         long long r = term(depth);
-        v = (op == '+') ? v + r : v - r;   /* TODO 5: переповнення */
+        long long t;
+        if (op == '+' ? __builtin_add_overflow(v, r, &t)
+                      : __builtin_sub_overflow(v, r, &t))
+            fail("overflow");
+        v = t;
     }
 }
 
 int main(void)
 {
     char buf[1024];
-    int lines = 0, errors = 0;
-    char *text = NULL;
+    volatile int lines = 0, errors = 0;     /* вада 1: зіпсовані longjmp */
+    char *volatile text = NULL;             /* вада 2: щоб звільнити після longjmp */
 
     if (setjmp(on_error) != 0) {
-        /* Сюди потрапляємо з fail(): другий «вихід» із setjmp */
         errors++;
         printf("error: %s\n", err_msg);
+        free(text);
+        text = NULL;
     }
 
     while (fgets(buf, sizeof buf, stdin)) {
         lines++;
         buf[strcspn(buf, "\n")] = '\0';
-        text = strdup(buf);         /* робоча копія рядка для парсера */
+        text = strdup(buf);
         if (!text) {
             perror("calc");
             return 2;
@@ -126,6 +136,7 @@ int main(void)
         if (*p != '\0') fail("trailing garbage");
         printf("%lld\n", v);
         free(text);
+        text = NULL;
     }
     printf("lines=%d errors=%d\n", lines, errors);
     return errors ? 1 : 0;
