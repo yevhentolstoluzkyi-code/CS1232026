@@ -123,8 +123,16 @@ static int lands_in_mmap(size_t size, int prefree)
  * Якщо навіть hi іде в купу, повернути 0. */
 static size_t find_threshold(size_t hi, int prefree)
 {
-    (void)hi; (void)prefree;
-    return 0;
+    /* Інваріант: усі розміри < lo ідуть у купу, hi (якщо ok) — у mmap.
+     * Властивість монотонна, тож ~log2(8 МіБ) = 23 проби замість мільйонів. */
+    if (!lands_in_mmap(hi, prefree)) return 0;
+    size_t lo = 1;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;   /* без переповнення lo + hi */
+        if (lands_in_mmap(mid, prefree)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
 }
 
 static void do_threshold(void)
