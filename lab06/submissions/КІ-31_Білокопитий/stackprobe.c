@@ -70,6 +70,21 @@ static void on_segv(int sig, siginfo_t *si, void *ctx)
  * Помилки — perror і exit(1). */
 static void install_handler(void)
 {
+    /* Коли стек вичерпано, обробнику на ньому вже ніде працювати — тому
+     * окремий стек. Пам'ять з купи: на основному стеку вона була б марна. */
+    stack_t ss;
+    ss.ss_size = 64 * 1024;
+    ss.ss_sp = malloc(ss.ss_size);
+    ss.ss_flags = 0;
+    if (!ss.ss_sp) { perror("malloc"); exit(1); }
+    if (sigaltstack(&ss, NULL) == -1) { perror("sigaltstack"); exit(1); }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_segv;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;   /* si_addr + альтернативний стек */
+    if (sigaction(SIGSEGV, &sa, NULL) == -1) { perror("sigaction"); exit(1); }
 }
 
 static long recurse(long d)
