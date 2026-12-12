@@ -82,8 +82,19 @@ static double cost_ns(clockid_t id, int raw, long n)
      * MONOTONIC (now_ns) і діліть на n. Повторіть SERIES разів і поверніть
      * медіану (qsort + cmp_double). Перед вимірюванням зробіть кілька
      * тисяч читань «на розігрів». */
-    (void)id; (void)raw; (void)n; (void)read_clock;
-    return 0.0;
+    struct timespec t;
+    for (int i = 0; i < 5000; i++)         /* розігрів: кеші, частота, сторінки vDSO */
+        read_clock(id, raw, &t);
+    double v[SERIES];
+    for (int s = 0; s < SERIES; s++) {
+        int64_t t0 = now_ns();
+        for (long i = 0; i < n; i++)
+            read_clock(id, raw, &t);
+        int64_t t1 = now_ns();
+        v[s] = (double)(t1 - t0) / (double)n;   /* ціна одного читання */
+    }
+    qsort(v, SERIES, sizeof v[0], cmp_double);
+    return v[SERIES / 2];                  /* медіана стійка до викидів */
 }
 
 static void cmd_info(void)
