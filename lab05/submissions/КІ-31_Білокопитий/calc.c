@@ -14,6 +14,7 @@
  */
 #define _POSIX_C_SOURCE 200809L   /* strdup */
 #include <ctype.h>
+#include <limits.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,16 +55,18 @@ static long long factor(int depth)
     if (*p == '-') {
         p++;
         long long v = factor(depth + 1);
-        /* TODO 5: -v переповнюється для одного значення v. Якого? */
-        return -v;
+        /* TODO 5: -LLONG_MIN не вміщується (|LLONG_MIN| = LLONG_MAX + 1) */
+        long long neg;
+        if (__builtin_sub_overflow(0LL, v, &neg)) fail("overflow");
+        return neg;
     }
     if (!isdigit((unsigned char)*p)) fail("syntax error");
     long long v = 0;
     while (isdigit((unsigned char)*p)) {
-        /* TODO 5: v * 10 + цифра може не вміститися в long long.
-         * Перевірка — через __builtin_mul_overflow / __builtin_add_overflow,
-         * повідомлення — fail("overflow"). */
-        v = v * 10 + (*p - '0');
+        /* TODO 5: v * 10 + цифра може не вміститися в long long */
+        if (__builtin_mul_overflow(v, 10LL, &v) ||
+            __builtin_add_overflow(v, (long long)(*p - '0'), &v))
+            fail("overflow");
         p++;
     }
     return v;
@@ -79,10 +82,13 @@ static long long term(int depth)
         p++;
         long long r = factor(depth);
         if (op == '*') {
-            v *= r;                 /* TODO 5: переповнення */
+            if (__builtin_mul_overflow(v, r, &v)) fail("overflow");   /* TODO 5 */
         } else {
             if (r == 0) fail("division by zero");
-            v /= r;                 /* TODO 5: є одна пара, для якої і це переповнення */
+            /* TODO 5: LLONG_MIN / -1 = LLONG_MAX + 1 — не вміщується;
+             * на x86-64 інструкція idiv тоді генерує #DE → SIGFPE */
+            if (v == LLONG_MIN && r == -1) fail("overflow");
+            v /= r;
         }
     }
 }
@@ -96,20 +102,31 @@ static long long expr(int depth)
         if (op != '+' && op != '-') return v;
         p++;
         long long r = term(depth);
-        v = (op == '+') ? v + r : v - r;   /* TODO 5: переповнення */
+        int ovf = (op == '+') ? __builtin_add_overflow(v, r, &v)     /* TODO 5 */
+                              : __builtin_sub_overflow(v, r, &v);
+        if (ovf) fail("overflow");
     }
 }
 
 int main(void)
 {
     char buf[1024];
-    int lines = 0, errors = 0;
-    char *text = NULL;
+    /* ВАДА 1 (була): lines і errors змінюються між setjmp і longjmp. Без
+     * volatile з -O2 компілятор тримає їх у регістрах, а longjmp відновлює
+     * регістри на момент setjmp — значення невизначені (C17 7.13.2.1). */
+    volatile int lines = 0, errors = 0;
+    /* ВАДА 2 (була): рядок, виділений strdup, губився після longjmp —
+     * free(text) у кінці циклу не виконувався. Сам покажчик змінюється
+     * після setjmp, тому volatile — сам покажчик (char *volatile), а не
+     * символи, на які він вказує (volatile char *). */
+    char *volatile text = NULL;
 
     if (setjmp(on_error) != 0) {
         /* Сюди потрапляємо з fail(): другий «вихід» із setjmp */
         errors++;
         printf("error: %s\n", err_msg);
+        free(text);                 /* рядок, на якому стався стрибок */
+        text = NULL;
     }
 
     while (fgets(buf, sizeof buf, stdin)) {
@@ -126,6 +143,7 @@ int main(void)
         if (*p != '\0') fail("trailing garbage");
         printf("%lld\n", v);
         free(text);
+        text = NULL;
     }
     printf("lines=%d errors=%d\n", lines, errors);
     return errors ? 1 : 0;
