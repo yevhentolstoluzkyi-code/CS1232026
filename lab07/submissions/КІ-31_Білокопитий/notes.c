@@ -48,12 +48,34 @@ static const char *store_path(void)
  * цьому перевіркою і завершіть процес, якщо це не так. */
 static void drop_privileges(void)
 {
-    /* TODO 5. Зробіть справжній, ефективний і збережений GID рівними
-     * справжньому GID, потім те саме для UID (setresgid, setresuid; чому
-     * саме в такому порядку — питання 9). Перевіряйте код повернення
-     * кожного виклику. Потім переконайтеся, що повернути ефективний UID
-     * і GID, з якими програма стартувала, неможливо, і завершіть процес
-     * з кодом 2, якщо це не так. */
+    /* TODO 5 */
+    uid_t ruid = getuid(), euid = geteuid();
+    gid_t rgid = getgid(), egid = getegid();
+
+    /* Спершу група: після setresuid ми вже не lab7notes і права змінювати
+     * GID на довільний (зокрема на справжній для збереженого) не матимемо */
+    if (setresgid(rgid, rgid, rgid) == -1) die("setresgid");
+    if (setresuid(ruid, ruid, ruid) == -1) die("setresuid");
+
+    /* Перевірка: усі три ідентифікатори справді рівні справжньому... */
+    uid_t r, e, sv;
+    gid_t gr, ge, gsv;
+    if (getresuid(&r, &e, &sv) == -1 || getresgid(&gr, &ge, &gsv) == -1)
+        die("getresuid");
+    if (r != ruid || e != ruid || sv != ruid || gr != rgid || ge != rgid || gsv != rgid) {
+        fprintf(stderr, "notes: привілеї не скинуто\n");
+        exit(2);
+    }
+    /* ...і повернути стартові ефективні UID/GID неможливо: спроба має
+     * завершитися помилкою (EPERM). Якщо вдалася — аварійний вихід. */
+    if (euid != ruid && (setresuid((uid_t)-1, euid, (uid_t)-1) != -1 || seteuid(euid) != -1)) {
+        fprintf(stderr, "notes: привілеї можна повернути\n");
+        exit(2);
+    }
+    if (egid != rgid && (setresgid((gid_t)-1, egid, (gid_t)-1) != -1 || setegid(egid) != -1)) {
+        fprintf(stderr, "notes: привілеї групи можна повернути\n");
+        exit(2);
+    }
 }
 
 static void print_id(void)
