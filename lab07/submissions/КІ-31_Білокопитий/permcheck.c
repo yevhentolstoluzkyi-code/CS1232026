@@ -51,8 +51,21 @@ static int decide(mode_t mode, uid_t owner, gid_t group, int want,
      *  — інакше обирається рівно один клас: власник, якщо UID збігся;
      *    група, якщо група файла є серед груп процесу; решта — інші;
      *  — дозвіл, якщо в обраному класі є всі запитані біти. */
-    (void)mode; (void)owner; (void)group; (void)want; (void)c;
-    return 0;
+    if (c->uid == 0) {
+        /* root: r і w — завжди; x — для каталогу завжди, для іншого
+         * файла лише якщо x стоїть хоч в одному класі */
+        if (!(want & WANT_X) || S_ISDIR(mode) || (mode & (S_IXUSR | S_IXGRP | S_IXOTH)))
+            return 1;
+        return 0;
+    }
+    int bits;                              /* rwx обраного класу, 0..7 */
+    if (c->uid == owner)
+        bits = (mode >> 6) & 7;            /* власник — і крапка, навіть якщо */
+    else if (in_groups(c, group))          /* група чи інші дали б більше    */
+        bits = (mode >> 3) & 7;
+    else
+        bits = mode & 7;
+    return (bits & want) == want;          /* класи не підсумовуються */
 }
 
 /* ---------------- decide ---------------- */
