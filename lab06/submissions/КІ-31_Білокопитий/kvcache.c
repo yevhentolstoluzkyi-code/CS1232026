@@ -34,12 +34,10 @@ struct kv {
     size_t count;
 };
 
-/* Історія запитів GET: однозв'язний список, новіші — на початку. */
-struct hnode {
-    char *key;
-    struct hnode *next;
-};
-static struct hnode *history;
+/* Історія запитів GET: кільцевий буфер на HIST_SHOW рядків.
+ * hist_next — куди писати наступний ключ, hist_len — скільки заповнено. */
+static char *hist[HIST_SHOW];
+static size_t hist_next, hist_len;
 
 static void *xmalloc(size_t n)
 {
@@ -85,7 +83,10 @@ static void kv_set(struct kv *t, const char *key, const char *val)
 {
     struct entry **pp = kv_slot(t, key);
     if (*pp) {
-        (*pp)->val = xstrdup(val);
+        /* витік: перезапис без звільнення — старе значення губилося */
+        char *nv = xstrdup(val);
+        free((*pp)->val);
+        (*pp)->val = nv;
         return;
     }
     struct entry *e = xmalloc(sizeof *e);
@@ -108,6 +109,9 @@ static int kv_del(struct kv *t, const char *key)
     struct entry *e = *pp;
     if (!e) return 0;
     *pp = e->next;
+    /* витік: структура без полів — free(e) не звільняв key і val */
+    free(e->key);
+    free(e->val);
     free(e);
     t->count--;
     return 1;
@@ -116,6 +120,18 @@ static int kv_del(struct kv *t, const char *key)
 /* TODO 4. Звільнити всю пам'ять таблиці. */
 static void kv_destroy(struct kv *t)
 {
+    /* витік: знищення контейнера — звільнявся лише масив кошиків.
+     * next читаємо ДО free(e), бо після free запис читати не можна. */
+    for (size_t i = 0; i < t->nbucket; i++) {
+        struct entry *e = t->bucket[i];
+        while (e) {
+            struct entry *next = e->next;
+            free(e->key);
+            free(e->val);
+            free(e);
+            e = next;
+        }
+    }
     free(t->bucket);
     t->bucket = NULL;
     t->nbucket = t->count = 0;
@@ -126,21 +142,33 @@ static void kv_destroy(struct kv *t)
 /* TODO 5. Історії потрібні лише HIST_SHOW останніх ключів, а список
  * росте з кожним GET. Замініть його кільцевим буфером на HIST_SHOW
  * рядків і не забудьте звільнити його наприкінці роботи. */
+/* витік: ріст без межі — список тримав КОЖЕН ключ GET, хоча показуються
+ * лише HIST_SHOW останніх. Тепер найстаріший рядок звільняється і
+ * замінюється, тож пам'ять історії обмежена HIST_SHOW рядками. */
 static void history_add(const char *key)
 {
-    struct hnode *h = xmalloc(sizeof *h);
-    h->key = xstrdup(key);
-    h->next = history;
-    history = h;
+    char *k = xstrdup(key);
+    free(hist[hist_next]);                 /* NULL, поки буфер не заповнено */
+    hist[hist_next] = k;
+    hist_next = (hist_next + 1) % HIST_SHOW;
+    if (hist_len < HIST_SHOW) hist_len++;
 }
 
 static void history_print(void)
 {
     fputs("history", stdout);
-    int n = 0;
-    for (struct hnode *h = history; h && n < HIST_SHOW; h = h->next, n++)
-        printf(" %s", h->key);
+    for (size_t i = 1; i <= hist_len; i++)  /* від найновішого назад */
+        printf(" %s", hist[(hist_next + HIST_SHOW - i) % HIST_SHOW]);
     putchar('\n');
+}
+
+static void history_free(void)
+{
+    for (size_t i = 0; i < HIST_SHOW; i++) {
+        free(hist[i]);
+        hist[i] = NULL;
+    }
+    hist_next = hist_len = 0;
 }
 
 /* ---------------- ввід ---------------- */
@@ -154,8 +182,12 @@ static char *read_line(FILE *f, char **buf, size_t *cap)
     while ((c = getc(f)) != EOF && c != '\n') {
         if (len + 1 >= *cap) {
             *cap = *cap ? 2 * *cap : 64;
-            *buf = realloc(*buf, *cap);
-            if (!*buf) return NULL;            /* пам'яті немає — далі не читаємо */
+            /* витік: ранній вихід — p = realloc(p, n) при невдачі губив
+             * старий буфер. Результат — в окрему змінну; старий буфер
+             * лишається в *buf, і його звільнить free(buf) у main. */
+            char *nb = realloc(*buf, *cap);
+            if (!nb) return NULL;              /* пам'яті немає — далі не читаємо */
+            *buf = nb;
         }
         (*buf)[len++] = (char)c;
     }
@@ -178,9 +210,11 @@ static void execute(struct kv *t, char *line)
     if (strcmp(cmd, "SET") == 0) {
         char *k = strtok(NULL, " ");
         if (!k) { puts("error: usage"); return; }
-        char *key = xstrdup(k);
         char *val = strtok(NULL, "");          /* решта рядка */
         if (!val) { puts("error: usage"); return; }
+        /* витік: ранній вихід — копія ключа робилася до перевірки val і
+         * губилася на return; тепер копія — лише коли вона точно потрібна */
+        char *key = xstrdup(k);
         kv_set(t, key, val);
         free(key);
         puts("OK");
@@ -214,5 +248,6 @@ int main(void)
         execute(&t, line);
     free(buf);
     kv_destroy(&t);
+    history_free();
     return 0;
 }
