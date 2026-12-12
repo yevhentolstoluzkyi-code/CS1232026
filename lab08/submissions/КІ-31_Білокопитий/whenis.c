@@ -73,10 +73,28 @@ static int wall_to_utc(const char *zone, const struct tm *wall, time_t out[2])
      *   рік, місяць, день, година, хвилина І tm_isdst збіглися із запитаними.
      *   Якщо так — це справжній розв'язок. Однакові розв'язки не дублюйте,
      *   результати впорядкуйте за зростанням. */
-    struct tm t = *wall;
-    t.tm_isdst = -1;
-    out[0] = mktime(&t);
-    return 1;
+    int n = 0;
+    for (int isdst = 0; isdst <= 1; isdst++) {
+        struct tm t = *wall;
+        t.tm_isdst = isdst;                /* «вважай цей час зимовим/літнім» */
+        time_t r = mktime(&t);
+        if (r == (time_t)-1) continue;
+        /* Зворотна перевірка: чи справді в цей момент на годиннику пояса
+         * стоїть запитаний час із запитаним прапорцем? Для дірки mktime
+         * «виправляє» годину, для пояса без DST — змінює tm_isdst. */
+        struct tm back;
+        if (!localtime_r(&r, &back)) continue;
+        if (back.tm_year != wall->tm_year || back.tm_mon != wall->tm_mon ||
+            back.tm_mday != wall->tm_mday || back.tm_hour != wall->tm_hour ||
+            back.tm_min != wall->tm_min || back.tm_isdst != isdst)
+            continue;
+        if (n == 1 && out[0] == r) continue;          /* без дублів */
+        out[n++] = r;
+    }
+    if (n == 2 && out[0] > out[1]) {                  /* за зростанням */
+        time_t x = out[0]; out[0] = out[1]; out[1] = x;
+    }
+    return n;
 }
 
 static int cmd_conv(int argc, char **argv)
