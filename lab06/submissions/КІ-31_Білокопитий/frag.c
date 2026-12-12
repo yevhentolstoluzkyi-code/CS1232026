@@ -44,7 +44,12 @@ static long read_rss_kb(void)
  * Усі числа — у кібібайтах. */
 static struct snap take_snap(void)
 {
-    struct snap s = { 0, 0, 0, 0 };
+    struct mallinfo2 mi = mallinfo2();     /* поля size_t, у байтах */
+    struct snap s;
+    s.live_kb = (long)(mi.uordblks / 1024);  /* зайнято живими чанками */
+    s.heap_kb = (long)(mi.arena / 1024);     /* купа, взята через brk */
+    s.free_kb = (long)(mi.fordblks / 1024);  /* вільне всередині купи */
+    s.rss_kb  = read_rss_kb();
     return s;
 }
 
