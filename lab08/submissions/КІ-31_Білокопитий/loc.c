@@ -14,6 +14,7 @@
  */
 #define _GNU_SOURCE
 #include <langinfo.h>
+#include <errno.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +79,15 @@ static int cmd_show(void)
 /* Розібрати число в рядку s (без пробілів довкола). Число записано
  * з крапкою незалежно від локалі процесу. Повертає 0 і *out або −1,
  * якщо рядок не є числом повністю. */
+/* Об'єкт локалі "C" для машинних даних — створюється один раз і живе до
+ * кінця процесу. Локаль процесу (setlocale) при цьому не змінюється. */
+static locale_t c_locale(void)
+{
+    static locale_t c = (locale_t)0;
+    if (!c) c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    return c;
+}
+
 static int parse_number(const char *s, double *out)
 {
     /* TODO 4a. Зараз — як у багатьох реальних програмах: strtod, а залишок
@@ -86,7 +96,14 @@ static int parse_number(const char *s, double *out)
      * Перепишіть: розбирайте за правилами локалі "C", не змінюючи локаль
      * процесу (newlocale + strtod_l; об'єкт локалі створіть один раз),
      * і повертайте −1, якщо після числа щось залишилося або числа немає. */
-    *out = strtod(s, NULL);
+    char *end;
+    locale_t c = c_locale();
+    if (!c) return -1;
+    errno = 0;
+    double v = strtod_l(s, &end, c);       /* завжди крапка, хоч яка локаль процесу */
+    if (end == s || *end != '\0' || errno == ERANGE)
+        return -1;                         /* числа немає або після нього щось є */
+    *out = v;
     return 0;
 }
 
@@ -97,7 +114,11 @@ static void format_number(double v, char *buf, size_t n)
      * вийде «3,5», і наступна програма такого файла не прочитає.
      * Перемкніть локаль лише для цього потоку (uselocale) на "C",
      * відформатуйте і поверніть попередню. */
+    locale_t c = c_locale();
+    if (!c) { snprintf(buf, n, "nan"); return; }
+    locale_t prev = uselocale(c);          /* лише цей потік; процес не чіпаємо */
     snprintf(buf, n, "%.17g", v);
+    uselocale(prev);
 }
 
 static char *trim(char *s)
