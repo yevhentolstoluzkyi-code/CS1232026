@@ -20,6 +20,7 @@
 #include <string.h>
 #include <time.h>
 #include <wchar.h>
+#include <errno.h>
 
 static const struct { int cat; const char *name; } CATS[] = {
     { LC_CTYPE, "LC_CTYPE" },       { LC_NUMERIC, "LC_NUMERIC" },
