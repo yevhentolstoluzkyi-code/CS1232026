@@ -53,16 +53,32 @@ static void print_self(void)
  * Повертає масив (звільняє викликач) і кількість через *count. */
 static gid_t *user_groups(const char *user, gid_t primary, int *count)
 {
-    /* TODO 1. Зараз функція повертає лише первинну групу.
-     * Отримайте повний список getgrouplist: якщо масиву замало, функція
-     * повертає -1 і записує в *ngroups потрібний розмір — збільште масив
-     * і повторіть. Не покладайтеся на сталий розмір масиву. */
-    (void)user;
-    gid_t *g = malloc(sizeof *g);
+    int cap = 8;
+    gid_t *g = malloc((size_t)cap * sizeof *g);
     if (!g) return NULL;
-    g[0] = primary;
-    *count = 1;
-    return g;
+
+    for (;;) {
+        int ng = cap;
+        int rc = getgrouplist(user, primary, g, &ng);
+        if (rc >= 0) {
+            *count = rc;
+            return g;
+        }
+        if (ng <= cap) {
+            if (cap > 1024 * 1024) {
+                free(g);
+                return NULL;
+            }
+            ng = cap * 2;
+        }
+        gid_t *tmp = realloc(g, (size_t)ng * sizeof *g);
+        if (!tmp) {
+            free(g);
+            return NULL;
+        }
+        g = tmp;
+        cap = ng;
+    }
 }
 
 static int print_user(const char *name)
