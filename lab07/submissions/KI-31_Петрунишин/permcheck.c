@@ -45,14 +45,31 @@ static int in_groups(const struct creds *c, gid_t g)
 static int decide(mode_t mode, uid_t owner, gid_t group, int want,
                   const struct creds *c)
 {
-    /* TODO 2. Повторіть рішення ядра (generic_permission у fs/namei.c):
-     *  — ефективний UID 0: біти прав не діють, але виконати звичайний
-     *    файл можна лише тоді, коли x є хоча б в одному класі;
-     *  — інакше обирається рівно один клас: власник, якщо UID збігся;
-     *    група, якщо група файла є серед груп процесу; решта — інші;
-     *  — дозвіл, якщо в обраному класі є всі запитані біти. */
-    (void)mode; (void)owner; (void)group; (void)want; (void)c;
-    return 0;
+    if (c->uid == 0) {
+        if ((want & WANT_X) && S_ISREG(mode))
+            return (mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+        return 1;
+    }
+
+    unsigned class_bits = 0;
+    if (c->uid == owner) {
+        if (want & WANT_R) class_bits |= S_IRUSR;
+        if (want & WANT_W) class_bits |= S_IWUSR;
+        if (want & WANT_X) class_bits |= S_IXUSR;
+        return ((unsigned)mode & class_bits) == class_bits;
+    }
+
+    if (in_groups(c, group)) {
+        if (want & WANT_R) class_bits |= S_IRGRP;
+        if (want & WANT_W) class_bits |= S_IWGRP;
+        if (want & WANT_X) class_bits |= S_IXGRP;
+        return ((unsigned)mode & class_bits) == class_bits;
+    }
+
+    if (want & WANT_R) class_bits |= S_IROTH;
+    if (want & WANT_W) class_bits |= S_IWOTH;
+    if (want & WANT_X) class_bits |= S_IXOTH;
+    return ((unsigned)mode & class_bits) == class_bits;
 }
 
 /* ---------------- decide ---------------- */
