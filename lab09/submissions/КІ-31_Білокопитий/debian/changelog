@@ -1,0 +1,11 @@
+lab09-pkgtools (1.1-1) unstable; urgency=medium
+
+  * pkgaudit.conf: lab09-pkgtools більше не показується серед листків.
+
+ -- Volodymyr Bilokopytyi <vovan081205@gmail.com>  Sat, 12 Dec 2026 21:00:36 +0000
+
+lab09-pkgtools (1.0-1) unstable; urgency=medium
+
+  * Перший випуск: vercmp і pkgaudit.
+
+ -- Volodymyr Bilokopytyi <vovan081205@gmail.com>  Mon, 02 Nov 2026 10:00:00 +0200

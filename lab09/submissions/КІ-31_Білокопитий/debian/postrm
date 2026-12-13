@@ -1,0 +1,23 @@
+#!/bin/sh
+# postrm для lab09-pkgtools.
+# dpkg викликає його з першим аргументом remove, purge, upgrade,
+# failed-upgrade, abort-install, abort-upgrade або disappear.
+set -e
+
+case "$1" in
+    purge)
+        # Знімки pkgaudit snapshot: dpkg про них не знає, бо їх створює
+        # програма, а не пакет. rm -rf успішний і тоді, коли каталогу вже
+        # немає, тож повторний виклик теж завершиться успішно.
+        rm -rf "${DPKG_ROOT:-}/var/lib/pkgaudit"
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        # remove лишає налаштування і знімки — їх прибирає лише purge
+        ;;
+    *)
+        echo "postrm called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
