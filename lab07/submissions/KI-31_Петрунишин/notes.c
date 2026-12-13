@@ -48,12 +48,33 @@ static const char *store_path(void)
  * цьому перевіркою і завершіть процес, якщо це не так. */
 static void drop_privileges(void)
 {
-    /* TODO 5. Зробіть справжній, ефективний і збережений GID рівними
-     * справжньому GID, потім те саме для UID (setresgid, setresuid; чому
-     * саме в такому порядку — питання 9). Перевіряйте код повернення
-     * кожного виклику. Потім переконайтеся, що повернути ефективний UID
-     * і GID, з якими програма стартувала, неможливо, і завершіть процес
-     * з кодом 2, якщо це не так. */
+    uid_t ur, ue, us;
+    gid_t gr, ge, gs;
+    if (getresuid(&ur, &ue, &us) != 0) die("getresuid");
+    if (getresgid(&gr, &ge, &gs) != 0) die("getresgid");
+
+    if (setresgid(gr, gr, gr) != 0) die("setresgid");
+    if (setresuid(ur, ur, ur) != 0) die("setresuid");
+
+    uid_t cr, ce, cs;
+    gid_t cgr, cge, cgs;
+    if (getresuid(&cr, &ce, &cs) != 0) die("getresuid");
+    if (getresgid(&cgr, &cge, &cgs) != 0) die("getresgid");
+
+    if (cr != ur || ce != ur || cs != ur ||
+        cgr != gr || cge != gr || cgs != gr) {
+        fprintf(stderr, "notes: не вдалося скинути привілеї\n");
+        exit(2);
+    }
+
+    if (ue != ur && setresuid(ue, ue, ue) == 0) {
+        fprintf(stderr, "notes: привілеї UID все ще можна повернути\n");
+        exit(2);
+    }
+    if (ge != gr && setresgid(ge, ge, ge) == 0) {
+        fprintf(stderr, "notes: привілеї GID все ще можна повернути\n");
+        exit(2);
+    }
 }
 
 static void print_id(void)
