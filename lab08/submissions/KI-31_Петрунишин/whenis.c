@@ -65,18 +65,42 @@ static void print_utc(time_t t)
 static int wall_to_utc(const char *zone, const struct tm *wall, time_t out[2])
 {
     if (use_zone(zone) != 0) return -1;
-    /* TODO 3. Зараз функція просто довіряє mktime: для неіснуючого часу
-     * вона поверне «виправлений» момент, а з двох можливих — лише один.
-     * Перепишіть за алгоритмом:
-     *   для isdst = 0 і isdst = 1: скопіюйте wall, встановіть tm_isdst = isdst,
-     *   викличте mktime; потім localtime_r від результату і перевірте, що
-     *   рік, місяць, день, година, хвилина І tm_isdst збіглися із запитаними.
-     *   Якщо так — це справжній розв'язок. Однакові розв'язки не дублюйте,
-     *   результати впорядкуйте за зростанням. */
-    struct tm t = *wall;
-    t.tm_isdst = -1;
-    out[0] = mktime(&t);
-    return 1;
+    int found = 0;
+    for (int isdst = 0; isdst <= 1; isdst++) {
+        struct tm cand = *wall;
+        cand.tm_isdst = isdst;
+        time_t t = mktime(&cand);
+        if (t == (time_t)-1)
+            continue;
+
+        struct tm chk;
+        if (!localtime_r(&t, &chk))
+            continue;
+
+        if (chk.tm_year == wall->tm_year &&
+            chk.tm_mon  == wall->tm_mon  &&
+            chk.tm_mday == wall->tm_mday &&
+            chk.tm_hour == wall->tm_hour &&
+            chk.tm_min  == wall->tm_min  &&
+            chk.tm_isdst == isdst) {
+            int dup = 0;
+            for (int i = 0; i < found; i++) {
+                if (out[i] == t) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (!dup && found < 2) {
+                out[found++] = t;
+            }
+        }
+    }
+    if (found == 2 && out[0] > out[1]) {
+        time_t tmp = out[0];
+        out[0] = out[1];
+        out[1] = tmp;
+    }
+    return found;
 }
 
 static int cmd_conv(int argc, char **argv)
