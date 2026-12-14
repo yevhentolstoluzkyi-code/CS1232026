@@ -1,0 +1,11 @@
+lab09-pkgtools (1.1-1) unstable; urgency=medium
+
+  * pkgaudit.conf: пакет lab09-pkgtools доданий до keep, щоб не потрапляти в листки.
+
+ -- Anna Shetilova <anna.shetilova@student.karazin.ua>  Mon, 14 Dec 2026 21:46:53 +0000
+
+lab09-pkgtools (1.0-1) unstable; urgency=medium
+
+  * Перший випуск: vercmp (порівняння версій) і pkgaudit (аудит бази dpkg).
+
+ -- Anna Shetilova <anna.shetilova@student.karazin.ua>  Mon, 14 Dec 2026 18:00:00 +0200

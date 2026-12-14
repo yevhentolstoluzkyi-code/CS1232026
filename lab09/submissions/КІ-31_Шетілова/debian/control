@@ -1,0 +1,17 @@
+Source: lab09-pkgtools
+Section: admin
+Priority: optional
+Maintainer: Anna Shetilova <anna.shetilova@student.karazin.ua>
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: lab09-pkgtools
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: compare Debian versions and audit installed packages
+ vercmp compares package versions with the same rules as
+ dpkg --compare-versions: epoch, upstream version, revision and tilde.
+ .
+ pkgaudit reads the dpkg database and shows how much space packages take,
+ what they depend on, which packages are leaves and what has changed
+ since a saved snapshot.
