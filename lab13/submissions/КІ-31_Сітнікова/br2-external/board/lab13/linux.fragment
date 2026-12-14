@@ -1,0 +1,28 @@
+# Фрагмент конфігурації ядра ЛР 13: накладається поверх
+# board/qemu/x86_64/linux.config (BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES).
+
+# Ядро ЛР 12, але версія -lab13: модулі ЛР 12 цьому ядру чужі.
+CONFIG_LOCALVERSION="-lab13"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_PRINTK_TIME=y
+CONFIG_DYNAMIC_DEBUG=y
+# tracefs і function_graph: шлях від write() до функції драйвера.
+CONFIG_FTRACE=y
+CONFIG_FUNCTION_TRACER=y
+CONFIG_FUNCTION_GRAPH_TRACER=y
+
+# Налагоджувальні опції з ЛР 12: драйвер — саме той код, куди одночасно
+# приходять кілька процесів, тож lockdep і перевірка сну в атомарному
+# контексті потрібні з першого рядка.
+CONFIG_DEBUG_KERNEL=y
+CONFIG_PROVE_LOCKING=y
+CONFIG_LOCK_STAT=y
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+
+CONFIG_BLK_DEV_RAM=m
+CONFIG_BLK_DEV_NULL_BLK=m
+CONFIG_HARDENED_USERCOPY=y
